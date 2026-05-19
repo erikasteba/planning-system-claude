@@ -8,40 +8,50 @@ import com.example.planning_system.repositories.FriendshipRepository;
 import com.example.planning_system.repositories.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 
 @Service
 @RequiredArgsConstructor
 public class FriendshipService {
 
-    @Autowired
     private final FriendshipRepository friendshipRepository;
-    @Autowired
     private final UserRepository userRepository;
 
-    Friendship findPendingFriendRequest(Long senderId, Long receiverId) {
-        User sender = userRepository.findById(senderId)
-                .orElseThrow(() -> new EntityNotFoundException("User with ID " + senderId + " not found."));
-        User receiver = userRepository.findById(receiverId)
-                .orElseThrow(() -> new EntityNotFoundException("User with ID " + receiverId + " not found."));;
+    // ── Private helpers ───────────────────────────────────────────────────────
+
+    private User findUserById(Long userId) {
+        return userRepository.findById(userId)
+                .orElseThrow(() -> new EntityNotFoundException("User with ID " + userId + " not found."));
+    }
+
+    private Friendship findPendingFriendRequest(Long senderId, Long receiverId) {
+        User sender = findUserById(senderId);
+        User receiver = findUserById(receiverId);
         return friendshipRepository.findByUser1AndUser2AndStatus(sender, receiver, FriendshipStatus.PENDING)
                 .orElseThrow(() -> new FriendshipException("Pending friend request not found."));
     }
 
+    private boolean friendshipExists(User a, User b) {
+        return friendshipRepository.existsByUser1AndUser2(a, b)
+                || friendshipRepository.existsByUser1AndUser2(b, a);
+    }
+
+    private User getOtherUser(Friendship friendship, User currentUser) {
+        return friendship.getUser1().equals(currentUser)
+                ? friendship.getUser2()
+                : friendship.getUser1();
+    }
+
+    // ── Public API ────────────────────────────────────────────────────────────
+
     public void sendFriendRequest(Long senderId, Long receiverId) {
-        User sender = userRepository.findById(senderId)
-                .orElseThrow(() -> new EntityNotFoundException("User with ID " + senderId + " not found."));
+        User sender = findUserById(senderId);
+        User receiver = findUserById(receiverId);
 
-        User receiver = userRepository.findById(receiverId)
-                .orElseThrow(() -> new EntityNotFoundException("User with ID " + receiverId + " not found."));
-
-        if (friendshipRepository.existsByUser1AndUser2(sender, receiver) ||
-                friendshipRepository.existsByUser1AndUser2(receiver, sender)) {
+        if (friendshipExists(sender, receiver)) {
             throw new FriendshipException("Friend request already exists.");
         }
 
@@ -53,51 +63,34 @@ public class FriendshipService {
 
         friendshipRepository.save(friendship);
     }
+
     public List<User> listFriends(Long userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new EntityNotFoundException("User with ID " + userId + " not found."));
-
-        List<Friendship> friendships = friendshipRepository.findByUser1OrUser2(user, user);
-        List<User> friends = new ArrayList<>();
-
-        for (Friendship friendship : friendships) {
-            User friendUser = (friendship.getUser1().equals(user)) ? friendship.getUser2() : friendship.getUser1();
-            friends.add(friendUser);
-        }
-
-        return friends;
+        User user = findUserById(userId);
+        return friendshipRepository.findByUser1OrUser2(user, user)
+                .stream()
+                .map(f -> getOtherUser(f, user))
+                .toList();
     }
 
     public List<Long> listFriendIds(Long userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new EntityNotFoundException("User with ID " + userId + " not found."));
-
-        List<Friendship> friendships = friendshipRepository.findByUser1OrUser2(user, user);
-        List<Long> friendIds = new ArrayList<>();
-
-        for (Friendship friendship : friendships) {
-            User friendUser = (friendship.getUser1().equals(user)) ? friendship.getUser2() : friendship.getUser1();
-            friendIds.add(friendUser.getId());
-        }
-
-        return friendIds;
+        User user = findUserById(userId);
+        return friendshipRepository.findByUser1OrUser2(user, user)
+                .stream()
+                .map(f -> getOtherUser(f, user).getId())
+                .toList();
     }
 
     public void acceptFriendRequest(Long senderId, Long receiverId) {
-        Friendship friendship = findPendingFriendRequest(senderId, receiverId);
-
-        friendship.setStatus(FriendshipStatus.ACCEPTED);
-
-        friendshipRepository.save(friendship);
+        updateFriendRequestStatus(senderId, receiverId, FriendshipStatus.ACCEPTED);
     }
 
     public void declineFriendRequest(Long senderId, Long receiverId) {
-        Friendship friendship = findPendingFriendRequest(senderId, receiverId);
-
-        friendship.setStatus(FriendshipStatus.DECLINED);
-
-        friendshipRepository.save(friendship);
+        updateFriendRequestStatus(senderId, receiverId, FriendshipStatus.DECLINED);
     }
 
-
+    private void updateFriendRequestStatus(Long senderId, Long receiverId, FriendshipStatus status) {
+        Friendship friendship = findPendingFriendRequest(senderId, receiverId);
+        friendship.setStatus(status);
+        friendshipRepository.save(friendship);
+    }
 }
